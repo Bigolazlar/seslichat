@@ -73,6 +73,7 @@ function render(){
  }
  $('cnt').textContent=people.size;seatNo=people.get(myId)?.seat||null;
  $('mic').disabled=!myId;$('camera').disabled=!myId||activeMode!=='video';
+ $('share-audio').disabled=!myId;
  $('chat-input').disabled=!myId;$('send').disabled=!myId;
 }
 async function broadcast(event,payload){
