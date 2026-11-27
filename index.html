@@ -15,25 +15,65 @@
 .admin-actions button{padding:10px;border-radius:9px;background:#f5b84a;color:#241300}
 #admin-panel .secondary{background:#ffffff22;color:#fff}
 #room-picker{margin:8px 12px;width:calc(100% - 24px);display:none}
+
+/* Görüntülü oda: ekran görüntüsündeki kart düzeni */
+#app.video-mode{background:#07152b}
+#app.video-mode #seats{flex:1;min-height:0;overflow-y:auto;align-content:start;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:3px}
+#app.video-mode .seat{position:relative;aspect-ratio: .84;overflow:hidden;border:1px solid #80c9ff;border-radius:5px;background:linear-gradient(145deg,#1768bd,#071c3d 65%,#101018);text-align:left}
+#app.video-mode .seat .av{position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;border-radius:0;background:transparent;color:#fff;font-size:34px}
+#app.video-mode .seat.full .av{border:0}
+#app.video-mode .seat .nm{position:absolute;left:6px;right:5px;bottom:7px;z-index:3;margin:0;padding:18px 4px 3px;background:linear-gradient(transparent,#000b);font-size:12px;text-align:left;white-space:nowrap}
+#app.video-mode .seat .mic{right:6px;top:6px;bottom:auto;width:23px;height:23px}
+#app.video-mode .seat .seat-video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#102b4d}
+#app.video-mode .seat .seat-number{position:absolute;z-index:4;top:4px;left:6px;font-size:12px;color:#fff;text-shadow:0 1px 3px #000}
+#app.video-mode .seat.empty .av{background:linear-gradient(145deg,#2b8ee8,#123a72);font-size:32px}
+#app.video-mode #notice{background:#07152b;color:#dbeeff;padding:7px;font-size:11px}
+#camera{width:46px;height:46px;border-radius:50%;background:#ffffff1f;color:#fff;font-size:19px}
+#camera.on{background:#20d879;color:#05140b}
+@media(max-width:360px){#app.video-mode #seats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body><div id="app">
 <div id="login"><h1>😎 HIRÇIN LAZLAR</h1><p>🎙️ Sesli Oda • Üyelik yok, şifre yok</p><input id="username" placeholder="Takma adını yaz" maxlength="20" autocomplete="off"><button id="join">ODAYA KATIL</button><div id="err"></div></div>
 <button id="admin-open" type="button">⚙ Yönetici</button><div id="admin-panel"><h2>Yönetici Paneli</h2><p>Yönetici şifresi Supabase Edge Function secret olarak saklanır; HTML içine yazılmaz.</p><input id="admin-password" type="password" placeholder="Yönetici şifresi"><div class="admin-actions"><button id="admin-login" type="button">Yönetici doğrula</button><button id="admin-close" class="secondary" type="button">Kapat</button></div><hr><label>Oda adı</label><input id="admin-room-name" placeholder="Yeni oda adı"><div class="admin-actions"><button id="admin-add-room" type="button">Oda ekle</button><button id="admin-delete-room" type="button">Seçili odayı sil</button></div><label>Seçili odanın koltuk sayısı</label><input id="admin-seat-count" type="number" min="2" step="1" value="8" placeholder="En az 2, üst sınır yok"><label>Görüşme modu</label><select id="admin-mode"><option value="audio">Sesli</option><option value="video">Görüntülü (arayüz hazırlığı)</option></select><div class="admin-actions"><button id="admin-save-room" type="button">Oda ayarlarını kaydet</button></div><p id="admin-status" role="status"></p></div><header><div class="room"><b>Hırçın Lazlar Sesli Oda</b><span id="state">Supabase bağlantısı bekleniyor</span></div><div class="count">👥 <span id="cnt">0</span></div><button id="leave" title="Ayrıl">✕</button></header>
 <select id="room-picker" aria-label="Oda seç"></select><div id="seats"></div><div id="notice">Boş koltuğa katılmak için + işaretine bas</div><div id="chat"></div>
-<form id="bar"><button id="mic" type="button" title="Mikrofon" disabled>🎙️</button><input id="chat-input" placeholder="Mesaj yaz..." maxlength="500" autocomplete="off" disabled><button id="send" type="submit" disabled>Gönder</button></form></div>
+<form id="bar"><button id="mic" type="button" title="Mikrofon" disabled>🎙️</button><button id="camera" type="button" title="Kamera" disabled>📷</button><input id="chat-input" placeholder="Mesaj yaz..." maxlength="500" autocomplete="off" disabled><button id="send" type="submit" disabled>Gönder</button></form></div>
 <script>
 // Supabase Dashboard > Project Settings > API bölümündeki Project URL ve Publishable key değerlerini girin.
 const SUPABASE_URL = 'https://tjzgezvkluapcnqpfuzu.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_m7Fm3n5XO6iUtsCwJu_npQ_izaeQQPc';
 const ROOM='HircinLazlarSesliOda2026';
-let SEATS=8;
+let SEATS=8, activeMode='audio', cameraStream=null;
 const $=id=>document.getElementById(id);
 let sb=null,channel=null,myId=null,myName='',micOn=false,localStream=null,seatNo=null,joining=false,isSpeaking=false,audioContext=null,micAnalyser=null,meterFrame=null,meterSource=null,meterTrack=null;
-const people=new Map(), peers=new Map(), audioEls=new Map(), pendingIce=new Map();
+const people=new Map(), peers=new Map(), audioEls=new Map(), videoEls=new Map(), pendingIce=new Map();
 // STUN helps discover public network paths. Some networks also require a TURN relay.
 const rtcConfig={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]};
 function say(name,text,cls=''){const m=document.createElement('div');m.className='msg '+cls;if(name){const b=document.createElement('b');b.textContent=name+':';m.appendChild(b)}m.appendChild(document.createTextNode(text));$('chat').appendChild(m);$('chat').scrollTop=$('chat').scrollHeight}
 function color(n){let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))%360;return `hsl(${h},55%,38%)`}
-function render(){const box=$('seats');box.innerHTML='';for(let i=1;i<=SEATS;i++){const p=[...people.values()].find(x=>x.seat===i),d=document.createElement('div');d.className='seat '+(p?'full':'empty');const av=document.createElement('button');av.className='av';av.type='button';const nm=document.createElement('div');nm.className='nm';if(p){av.style.background=color(p.name);av.textContent=p.name.charAt(0).toUpperCase();nm.textContent=p.name;if(p.speaking)av.classList.add('speaking');const m=document.createElement('span');m.className='mic';m.textContent=p.micOn?'🎙️':'🔇';av.appendChild(m);av.disabled=true}else{av.textContent='+';nm.textContent=i;av.title=i+'. koltuğa katıl';av.onclick=()=>claimSeat(i)}d.append(av,nm);box.appendChild(d)}$('cnt').textContent=people.size;seatNo=people.get(myId)?.seat||null;$('mic').disabled=!myId;$('chat-input').disabled=!myId;$('send').disabled=!myId}
+function render(){
+ const box=$('seats');box.innerHTML='';
+ $('app').classList.toggle('video-mode',activeMode==='video');
+ for(let i=1;i<=SEATS;i++){
+  const p=[...people.values()].find(x=>x.seat===i),d=document.createElement('div');
+  d.className='seat '+(p?'full':'empty');
+  const av=document.createElement('button');av.className='av';av.type='button';
+  const nm=document.createElement('div');nm.className='nm';
+  const number=document.createElement('span');number.className='seat-number';number.textContent=i;
+  if(p){
+   av.style.background=color(p.name);av.textContent=activeMode==='video'?'':p.name.charAt(0).toUpperCase();
+   nm.textContent=p.name;
+   if(p.speaking)av.classList.add('speaking');
+   const media=videoEls.get(p.id);
+   if(activeMode==='video'&&media){media.className='seat-video';media.autoplay=true;media.playsInline=true;media.muted=(p.id===myId);av.appendChild(media)}
+   const m=document.createElement('span');m.className='mic';m.textContent=p.micOn?'🎙️':'🔇';av.appendChild(m);
+  }else{
+   av.textContent='+';nm.textContent='Boş koltuk';av.title=i+'. koltuğa katıl';av.onclick=()=>claimSeat(i);
+  }
+  av.append(number);d.append(av,nm);box.appendChild(d);
+ }
+ $('cnt').textContent=people.size;seatNo=people.get(myId)?.seat||null;
+ $('mic').disabled=!myId;$('camera').disabled=!myId||activeMode!=='video';
+ $('chat-input').disabled=!myId;$('send').disabled=!myId;
+}
 async function broadcast(event,payload){
   if(!channel)return;
   const result=await channel.send({type:'broadcast',event,payload});
@@ -120,11 +160,28 @@ async function handleSignal(p){
     }
   }catch(e){console.warn('WebRTC signal error',e);say('','Ses bağlantısında sinyal hatası oluştu.','sys')}
 }
-async function connect(name){if(joining)return;joining=true;$('join').disabled=true;$('err').textContent='Supabase bağlantısı kuruluyor...';try{if(!window.supabase){throw new Error('Supabase kütüphanesi yüklenemedi.')}if(SUPABASE_URL.includes('BURAYA')||SUPABASE_KEY.includes('BURAYA'))throw new Error('Önce Supabase Project URL ve Publishable key bilgilerini HTML dosyasına eklemelisin.');sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);myId=crypto.randomUUID();myName=name;channel=sb.channel('public-room-'+ROOM,{config:{broadcast:{self:false},presence:{key:myId}}});
+async function connect(name){if(joining)return;joining=true;$('join').disabled=true;$('err').textContent='Supabase bağlantısı kuruluyor...';try{if(!window.supabase){throw new Error('Supabase kütüphanesi yüklenemedi.')}if(SUPABASE_URL.includes('BURAYA')||SUPABASE_KEY.includes('BURAYA'))throw new Error('Önce Supabase Project URL ve Publishable key bilgilerini HTML dosyasına eklemelisin.');sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const chosenRoom=roomRows.find(r=>r.id===selectedRoomId);activeMode=chosenRoom?.mode||'audio';
+myId=crypto.randomUUID();myName=name;channel=sb.channel('public-room-'+ROOM,{config:{broadcast:{self:false},presence:{key:myId}}});
 channel.on('presence',{event:'sync'},()=>{const state=channel.presenceState();const next=new Map();for(const [key,arr] of Object.entries(state)){const v=arr?.[0];if(v?.id)next.set(v.id,{id:v.id,name:v.name||'Misafir',seat:v.seat||null,micOn:!!v.micOn,speaking:false})}for(const id of people.keys())if(!next.has(id)&&id!==myId){closePeer(id)}const previous=new Set(people.keys());people.clear();for(const [id,p] of next)people.set(id,p);render();for(const p of people.values()){if(p.id!==myId&&!previous.has(p.id)){say('',p.name+' odaya katıldı','sys');if(myId<p.id)startOffer(p.id).catch(console.error)}}});
 channel.on('broadcast',{event:'signal'},({payload})=>handleSignal(payload));channel.on('broadcast',{event:'chat'},({payload})=>{if(payload?.text)say(payload.name||'Misafir',payload.text,payload.id===myId?'me':'')});channel.on('broadcast',{event:'seat'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).seat=payload.seat||null;render()}});channel.on('broadcast',{event:'speaking'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).speaking=!!payload.speaking;render()}});channel.on('broadcast',{event:'mic'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).micOn=!!payload.micOn;render()}});
 const status=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Supabase bağlantısı zaman aşımına uğradı.')),12000);channel.subscribe(s=>{if(s==='SUBSCRIBED'){clearTimeout(timer);resolve(s)}else if(s==='CHANNEL_ERROR'||s==='TIMED_OUT'){clearTimeout(timer);reject(new Error('Supabase Realtime bağlantısı başarısız.'))}})});
-await channel.track({id:myId,name:myName,seat:null,micOn:false,online_at:new Date().toISOString()});$('login').style.display='none';$('state').textContent='🟢 Odaya bağlandın';try{await loadRooms()}catch(roomErr){console.warn('Oda listesi alınamadı',roomErr)}$('err').textContent='';render();say('','Odaya hoş geldin '+myName+'!','sys');
+if(activeMode==='video'){
+ try{
+  cameraStream=await navigator.mediaDevices.getUserMedia({audio:true,video:{facingMode:'user'}});
+  localStream=cameraStream;
+  for(const pc of peers.values()){
+   const at=pc._audioSender,vt=pc._videoSender;
+   const aTrack=cameraStream.getAudioTracks()[0],vTrack=cameraStream.getVideoTracks()[0];
+   if(at&&aTrack)await at.replaceTrack(aTrack);
+   if(vt&&vTrack)await vt.replaceTrack(vTrack);
+  }
+  people.set(myId,{id:myId,name:myName,seat:null,micOn:true,speaking:false});
+  const localV=document.createElement('video');localV.autoplay=true;localV.playsInline=true;localV.muted=true;localV.srcObject=cameraStream;videoEls.set(myId,localV);
+  micOn=true;
+ }catch(camErr){console.warn('Kamera izni alınamadı:',camErr);say('','Kamera izni verilmedi. Odaya kamerasız katıldın.','sys')}
+}
+await channel.track({id:myId,name:myName,seat:null,micOn,online_at:new Date().toISOString()});$('login').style.display='none';$('state').textContent='🟢 Odaya bağlandın';try{await loadRooms()}catch(roomErr){console.warn('Oda listesi alınamadı',roomErr)}$('err').textContent='';render();say('','Odaya hoş geldin '+myName+'!','sys');
 }catch(e){console.error(e);$('err').textContent=e.message||'Bağlantı kurulamadı.';$('join').disabled=false;if(channel){try{await sb.removeChannel(channel)}catch{}}channel=null;myId=null}finally{joining=false}}
 async function claimSeat(n){if(!channel)return;if(seatNo){say('','Zaten bir koltuktasın.','sys');return}if([...people.values()].some(p=>p.seat===n)){say('','Bu koltuk dolu.','sys');return}const p=people.get(myId);if(!p)return;p.seat=n;await channel.track({id:myId,name:myName,seat:n,micOn,online_at:new Date().toISOString()});await broadcast('seat',{id:myId,seat:n});render()}
 
@@ -214,9 +271,30 @@ async function toggleMic(){
     say('',e.name==='NotAllowedError'?'Mikrofon izni reddedildi. Tarayıcıdan mikrofon izni ver.':(e.message||'Mikrofon açılamadı.'),'sys');
   }
 }
-async function leave(){stopVoiceMeter();if(localStream)localStream.getTracks().forEach(t=>t.stop());localStream=null;for(const id of [...peers.keys()])closePeer(id);if(channel&&sb){try{await channel.untrack();await sb.removeChannel(channel)}catch(e){console.warn(e)}}channel=null;myId=null;seatNo=null;micOn=false;people.clear();$('mic').disabled=true;$('mic').classList.remove('on');$('mic').textContent='🎙️';$('chat-input').disabled=true;$('send').disabled=true;$('login').style.display='flex';$('join').disabled=false;$('err').textContent='Odadan ayrıldın.';$('state').textContent='Bağlantı kesildi';$('chat').innerHTML='';render()}
+
+async function toggleCamera(){
+ if(activeMode!=='video')return;
+ try{
+  if(cameraStream){
+   cameraStream.getVideoTracks().forEach(t=>t.stop());cameraStream=null;videoEls.delete(myId);
+   for(const pc of peers.values())if(pc._videoSender)await pc._videoSender.replaceTrack(null);
+   $('camera').classList.remove('on');$('camera').textContent='📷';
+  }else{
+   cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+   const track=cameraStream.getVideoTracks()[0];
+   let localV=videoEls.get(myId);
+   if(!localV){localV=document.createElement('video');localV.autoplay=true;localV.playsInline=true;localV.muted=true;videoEls.set(myId,localV)}
+   localV.srcObject=cameraStream;
+   for(const pc of peers.values())if(pc._videoSender)await pc._videoSender.replaceTrack(track);
+   $('camera').classList.add('on');$('camera').textContent='📹';
+  }
+  render();
+ }catch(e){say('',e.name==='NotAllowedError'?'Kamera izni reddedildi. Tarayıcıdan kamera izni ver.':(e.message||'Kamera açılamadı.'),'sys')}
+}
+
+async function leave(){stopVoiceMeter();if(localStream)localStream.getTracks().forEach(t=>t.stop());if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());cameraStream=null;localStream=null;videoEls.clear();for(const id of [...peers.keys()])closePeer(id);if(channel&&sb){try{await channel.untrack();await sb.removeChannel(channel)}catch(e){console.warn(e)}}channel=null;myId=null;seatNo=null;micOn=false;people.clear();$('mic').disabled=true;$('camera').disabled=true;$('camera').classList.remove('on');$('camera').textContent='📷';$('mic').classList.remove('on');$('mic').textContent='🎙️';$('chat-input').disabled=true;$('send').disabled=true;$('login').style.display='flex';$('join').disabled=false;$('err').textContent='Odadan ayrıldın.';$('state').textContent='Bağlantı kesildi';$('chat').innerHTML='';render()}
 document.addEventListener('click',()=>{for(const a of audioEls.values())if(a.srcObject)a.play().catch(()=>{});});
-$('join').onclick=()=>{const n=$('username').value.trim();if(!n){$('err').textContent='Lütfen takma adını yaz.';return}connect(n)};$('mic').onclick=toggleMic;$('leave').onclick=leave;$('bar').onsubmit=async e=>{e.preventDefault();const t=$('chat-input').value.trim();if(t&&channel){await broadcast('chat',{id:myId,name:myName,text:t});say(myName,t,'me');$('chat-input').value=''}};
+$('join').onclick=()=>{const n=$('username').value.trim();if(!n){$('err').textContent='Lütfen takma adını yaz.';return}connect(n)};$('mic').onclick=toggleMic;$('camera').onclick=toggleCamera;$('leave').onclick=leave;$('bar').onsubmit=async e=>{e.preventDefault();const t=$('chat-input').value.trim();if(t&&channel){await broadcast('chat',{id:myId,name:myName,text:t});say(myName,t,'me');$('chat-input').value=''}};
 // Admin controls: all privileged writes go through Supabase Edge Function.
 // Never put the admin password or service_role key in this HTML.
 let adminVerified=false, selectedRoomId=null, roomRows=[];
@@ -247,7 +325,7 @@ $('admin-add-room').onclick=async()=>{if(!adminVerified)return $('admin-status')
 $('admin-delete-room').onclick=async()=>{if(!adminVerified||!selectedRoomId)return $('admin-status').textContent='Önce yönetici doğrulaması yap ve oda seç.';try{await adminCall('delete_room',{room_id:selectedRoomId});selectedRoomId=null;$('admin-status').textContent='Oda silindi.';await loadRooms()}catch(e){$('admin-status').textContent=e.message}};
 $('admin-save-room').onclick=async()=>{if(!adminVerified||!selectedRoomId)return $('admin-status').textContent='Önce yönetici doğrulaması yap ve oda seç.';const seatCount=Number($('admin-seat-count').value);if(!Number.isSafeInteger(seatCount)||seatCount<2)return $('admin-status').textContent='Koltuk sayısı en az 2 olmalı.';try{await adminCall('update_room',{room_id:selectedRoomId,seat_count:seatCount,mode:$('admin-mode').value});SEATS=seatCount;$('admin-status').textContent='Oda ayarları kaydedildi.';await loadRooms();render()}catch(e){$('admin-status').textContent=e.message}};
 $('admin-seat-count').addEventListener('change',()=>{const n=Number($('admin-seat-count').value);if(!Number.isSafeInteger(n)||n<2)$('admin-seat-count').value=2});
-$('room-picker').onchange=()=>{selectedRoomId=$('room-picker').value;const r=roomRows.find(x=>x.id===selectedRoomId);if(r){SEATS=Math.max(2,Number(r.seat_count)||8);$('admin-seat-count').value=SEATS;$('admin-mode').value=r.mode;render()}};
+$('room-picker').onchange=()=>{selectedRoomId=$('room-picker').value;const r=roomRows.find(x=>x.id===selectedRoomId);if(r){activeMode=r.mode||'audio';SEATS=Math.max(2,Number(r.seat_count)||8);$('admin-seat-count').value=SEATS;$('admin-mode').value=r.mode;render()}};
 
 window.addEventListener('beforeunload',()=>{if(channel)sb?.removeChannel(channel)});render();
 </script></body></html>
