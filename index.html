@@ -15,6 +15,8 @@
 .admin-actions button{padding:10px;border-radius:9px;background:#f5b84a;color:#241300}
 #admin-panel .secondary{background:#ffffff22;color:#fff}
 #room-picker{margin:8px 12px;width:calc(100% - 24px);display:none}
+#mode-switch{padding:9px 11px;border-radius:20px;background:linear-gradient(90deg,#15c9c2,#3478ef);color:#fff;font-size:12px;white-space:nowrap}
+#mode-switch.video{background:linear-gradient(90deg,#ef477d,#8b45d8)}
 
 /* Görüntülü oda: ekran görüntüsündeki kart düzeni */
 #app.video-mode{background:#07152b}
@@ -34,7 +36,7 @@
 @media(max-width:360px){#app.video-mode #seats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body><div id="app">
 <div id="login"><h1>😎 HIRÇIN LAZLAR</h1><p>🎙️ Sesli Oda • Üyelik yok, şifre yok</p><input id="username" placeholder="Takma adını yaz" maxlength="20" autocomplete="off"><button id="join">ODAYA KATIL</button><div id="err"></div></div>
-<button id="admin-open" type="button">⚙ Yönetici</button><div id="admin-panel"><h2>Yönetici Paneli</h2><p>Yönetici şifresi Supabase Edge Function secret olarak saklanır; HTML içine yazılmaz.</p><input id="admin-password" type="password" placeholder="Yönetici şifresi"><div class="admin-actions"><button id="admin-login" type="button">Yönetici doğrula</button><button id="admin-close" class="secondary" type="button">Kapat</button></div><hr><label>Oda adı</label><input id="admin-room-name" placeholder="Yeni oda adı"><div class="admin-actions"><button id="admin-add-room" type="button">Oda ekle</button><button id="admin-delete-room" type="button">Seçili odayı sil</button></div><label>Seçili odanın koltuk sayısı</label><input id="admin-seat-count" type="number" min="2" step="1" value="8" placeholder="En az 2, üst sınır yok"><label>Görüşme modu</label><select id="admin-mode"><option value="audio">Sesli</option><option value="video">Görüntülü</option></select><div class="admin-actions"><button id="admin-save-room" type="button">Oda ayarlarını kaydet</button></div><p id="admin-status" role="status"></p></div><header><div class="room"><b>Hırçın Lazlar Sesli Oda</b><span id="state">Supabase bağlantısı bekleniyor</span></div><div class="count">👥 <span id="cnt">0</span></div><button id="leave" title="Ayrıl">✕</button></header>
+<button id="admin-open" type="button">⚙ Yönetici</button><div id="admin-panel"><h2>Yönetici Paneli</h2><p>Yönetici şifresi Supabase Edge Function secret olarak saklanır; HTML içine yazılmaz.</p><input id="admin-password" type="password" placeholder="Yönetici şifresi"><div class="admin-actions"><button id="admin-login" type="button">Yönetici doğrula</button><button id="admin-close" class="secondary" type="button">Kapat</button></div><hr><label>Oda adı</label><input id="admin-room-name" placeholder="Yeni oda adı"><div class="admin-actions"><button id="admin-add-room" type="button">Oda ekle</button><button id="admin-delete-room" type="button">Seçili odayı sil</button></div><label>Seçili odanın koltuk sayısı</label><input id="admin-seat-count" type="number" min="2" step="1" value="8" placeholder="En az 2, üst sınır yok"><label>Görüşme modu</label><select id="admin-mode"><option value="audio">Sesli</option><option value="video">Görüntülü</option></select><div class="admin-actions"><button id="admin-save-room" type="button">Oda ayarlarını kaydet</button></div><p id="admin-status" role="status"></p></div><header><div class="room"><b>Hırçın Lazlar Sesli Oda</b><span id="state">Supabase bağlantısı bekleniyor</span></div><div class="count">👥 <span id="cnt">0</span></div><button id="mode-switch" type="button" disabled>📹 Görüntülüye geç</button><button id="leave" title="Ayrıl">✕</button></header>
 <select id="room-picker" aria-label="Oda seç"></select><div id="seats"></div><div id="notice">Boş koltuğa katılmak için + işaretine bas</div><div id="chat"></div>
 <form id="bar"><button id="mic" type="button" title="Mikrofon" disabled>🎙️</button><button id="camera" type="button" title="Kamera" disabled>📷</button><button id="share-audio" type="button" title="Bilgisayar sesini paylaş" disabled>🎵 Ses paylaş</button><input id="chat-input" placeholder="Mesaj yaz..." maxlength="500" autocomplete="off" disabled><button id="send" type="submit" disabled>Gönder</button></form></div>
 <script>
@@ -73,6 +75,7 @@ function render(){
  }
  $('cnt').textContent=people.size;seatNo=people.get(myId)?.seat||null;
  $('mic').disabled=!myId;$('camera').disabled=!myId||activeMode!=='video';
+ $('mode-switch').disabled=!myId;$('mode-switch').textContent=activeMode==='video'?'🎙️ Sesliye dön':'📹 Görüntülüye geç';$('mode-switch').classList.toggle('video',activeMode==='video');
  $('share-audio').disabled=!myId;
  $('chat-input').disabled=!myId;$('send').disabled=!myId;
 }
@@ -223,7 +226,7 @@ const chosenRoom=roomRows.find(r=>r.id===selectedRoomId);activeMode=chosenRoom?.
 render();
 myId=crypto.randomUUID();myName=name;channel=sb.channel('public-room-'+ROOM,{config:{broadcast:{self:false},presence:{key:myId}}});
 channel.on('presence',{event:'sync'},()=>{const state=channel.presenceState();const next=new Map();for(const [key,arr] of Object.entries(state)){const v=arr?.[0];if(v?.id)next.set(v.id,{id:v.id,name:v.name||'Misafir',seat:v.seat||null,micOn:!!v.micOn,speaking:false})}for(const id of people.keys())if(!next.has(id)&&id!==myId){closePeer(id)}const previous=new Set(people.keys());people.clear();for(const [id,p] of next)people.set(id,p);render();for(const p of people.values()){if(p.id!==myId&&!previous.has(p.id)){say('',p.name+' odaya katıldı','sys');if(myId<p.id)startOffer(p.id).catch(console.error)}}});
-channel.on('broadcast',{event:'signal'},({payload})=>handleSignal(payload));channel.on('broadcast',{event:'chat'},({payload})=>{if(payload?.text)say(payload.name||'Misafir',payload.text,payload.id===myId?'me':'')});channel.on('broadcast',{event:'seat'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).seat=payload.seat||null;render()}});channel.on('broadcast',{event:'speaking'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).speaking=!!payload.speaking;render()}});channel.on('broadcast',{event:'mic'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).micOn=!!payload.micOn;render()}});
+channel.on('broadcast',{event:'signal'},({payload})=>handleSignal(payload));channel.on('broadcast',{event:'room-mode'},({payload})=>{if(payload?.mode==='video'||payload?.mode==='audio')setRoomMode(payload.mode,false).catch(console.error)});channel.on('broadcast',{event:'chat'},({payload})=>{if(payload?.text)say(payload.name||'Misafir',payload.text,payload.id===myId?'me':'')});channel.on('broadcast',{event:'seat'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).seat=payload.seat||null;render()}});channel.on('broadcast',{event:'speaking'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).speaking=!!payload.speaking;render()}});channel.on('broadcast',{event:'mic'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).micOn=!!payload.micOn;render()}});
 const status=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(new Error('Supabase bağlantısı zaman aşımına uğradı.')),12000);channel.subscribe(s=>{if(s==='SUBSCRIBED'){clearTimeout(timer);resolve(s)}else if(s==='CHANNEL_ERROR'||s==='TIMED_OUT'){clearTimeout(timer);reject(new Error('Supabase Realtime bağlantısı başarısız.'))}})});
 if(activeMode==='video'){
  try{
@@ -329,6 +332,47 @@ async function toggleMic(){
   }
 }
 
+async function setRoomMode(mode, announce=true){
+ if(!channel)return;
+ if(mode==='video'){
+  activeMode='video';
+  if(announce)await broadcast('room-mode',{mode:'video',by:myName});
+  $('state').textContent='🟢 Görüntülü oda';
+  say('',announce?'Oda görüntülü moda geçti. Kameranı açmak için 📷 düğmesine bas.':'Oda görüntülü moda geçti. Kameranı açmak için 📷 düğmesine bas.','sys');
+ }else{
+  activeMode='audio';
+  if(cameraStream){cameraStream.getTracks().forEach(t=>t.stop());cameraStream=null;videoEls.delete(myId)}
+  for(const pc of peers.values())if(pc._videoSender)await pc._videoSender.replaceTrack(null);
+  $('camera').classList.remove('on');$('camera').textContent='📷';
+  if(announce)await broadcast('room-mode',{mode:'audio',by:myName});
+  $('state').textContent='🟢 Sesli oda';
+  say('','Oda sesli moda döndü.','sys');
+ }
+ render();
+}
+async function toggleRoomMode(){
+ if(!channel)return;
+ if(activeMode==='video'){await setRoomMode('audio',true);return;}
+ try{
+  if(!navigator.mediaDevices?.getUserMedia)throw new Error('Görüntülü görüşme için HTTPS bağlantısı ve kamera destekli tarayıcı gerekli.');
+  const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+  cameraStream=stream;
+  const track=stream.getVideoTracks()[0];
+  let localV=videoEls.get(myId);
+  if(!localV){localV=document.createElement('video');localV.autoplay=true;localV.playsInline=true;localV.muted=true;videoEls.set(myId,localV)}
+  localV.srcObject=stream;
+  for(const pc of peers.values())if(pc._videoSender)await pc._videoSender.replaceTrack(track);
+  const mine=people.get(myId)||{id:myId,name:myName,seat:null,micOn};
+  people.set(myId,mine);
+  $('camera').classList.add('on');$('camera').textContent='📹';
+  await setRoomMode('video',true);
+  render();
+ }catch(e){
+  console.error('Görüntülü moda geçiş hatası:',e);
+  say('',e.name==='NotAllowedError'?'Kamera izni reddedildi. Adres çubuğundaki kilit simgesinden kamera iznini aç.':(e.message||'Görüntülü moda geçilemedi.'),'sys');
+ }
+}
+
 async function toggleCamera(){
  if(activeMode!=='video')return;
  try{
@@ -352,7 +396,7 @@ async function toggleCamera(){
 
 async function leave(){stopVoiceMeter();if(localStream)localStream.getTracks().forEach(t=>t.stop());if(cameraStream)cameraStream.getTracks().forEach(t=>t.stop());if(screenCaptureStream)screenCaptureStream.getTracks().forEach(t=>t.stop());if(screenAudioStream)screenAudioStream.getTracks().forEach(t=>t.stop());cameraStream=null;screenAudioStream=null;screenCaptureStream=null;localStream=null;outboundAudioTrack=null;if(mixDestination)mixDestination.stream.getTracks().forEach(t=>t.stop());mixDestination=null;if(mixContext){mixContext.close().catch(()=>{});mixContext=null}videoEls.clear();for(const id of [...peers.keys()])closePeer(id);if(channel&&sb){try{await channel.untrack();await sb.removeChannel(channel)}catch(e){console.warn(e)}}channel=null;myId=null;seatNo=null;micOn=false;people.clear();$('mic').disabled=true;$('camera').disabled=true;$('share-audio').disabled=true;$('share-audio').classList.remove('on');$('share-audio').textContent='🎵 Ses paylaş';$('camera').classList.remove('on');$('camera').textContent='📷';$('mic').classList.remove('on');$('mic').textContent='🎙️';$('chat-input').disabled=true;$('send').disabled=true;$('login').style.display='flex';$('join').disabled=false;$('err').textContent='Odadan ayrıldın.';$('state').textContent='Bağlantı kesildi';$('chat').innerHTML='';render()}
 document.addEventListener('click',()=>{for(const a of audioEls.values())if(a.srcObject)a.play().catch(()=>{});});
-$('join').onclick=()=>{const n=$('username').value.trim();if(!n){$('err').textContent='Lütfen takma adını yaz.';return}connect(n)};$('mic').onclick=toggleMic;$('camera').onclick=toggleCamera;$('share-audio').onclick=toggleComputerAudio;$('leave').onclick=leave;$('bar').onsubmit=async e=>{e.preventDefault();const t=$('chat-input').value.trim();if(t&&channel){await broadcast('chat',{id:myId,name:myName,text:t});say(myName,t,'me');$('chat-input').value=''}};
+$('mode-switch').onclick=toggleRoomMode;$('join').onclick=()=>{const n=$('username').value.trim();if(!n){$('err').textContent='Lütfen takma adını yaz.';return}connect(n)};$('mic').onclick=toggleMic;$('camera').onclick=toggleCamera;$('share-audio').onclick=toggleComputerAudio;$('leave').onclick=leave;$('bar').onsubmit=async e=>{e.preventDefault();const t=$('chat-input').value.trim();if(t&&channel){await broadcast('chat',{id:myId,name:myName,text:t});say(myName,t,'me');$('chat-input').value=''}};
 // Admin controls: all privileged writes go through Supabase Edge Function.
 // Never put the admin password or service_role key in this HTML.
 let adminVerified=false, selectedRoomId=null, roomRows=[];
