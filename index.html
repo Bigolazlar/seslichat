@@ -17,14 +17,15 @@
 #room-picker{margin:8px 12px;width:calc(100% - 24px);display:none}
 </style></head><body><div id="app">
 <div id="login"><h1>😎 HIRÇIN LAZLAR</h1><p>🎙️ Sesli Oda • Üyelik yok, şifre yok</p><input id="username" placeholder="Takma adını yaz" maxlength="20" autocomplete="off"><button id="join">ODAYA KATIL</button><div id="err"></div></div>
-<button id="admin-open" type="button">⚙ Yönetici</button><div id="admin-panel"><h2>Yönetici Paneli</h2><p>Yönetici şifresi Supabase Edge Function secret olarak saklanır; HTML içine yazılmaz.</p><input id="admin-password" type="password" placeholder="Yönetici şifresi"><div class="admin-actions"><button id="admin-login" type="button">Yönetici doğrula</button><button id="admin-close" class="secondary" type="button">Kapat</button></div><hr><label>Oda adı</label><input id="admin-room-name" placeholder="Yeni oda adı"><div class="admin-actions"><button id="admin-add-room" type="button">Oda ekle</button><button id="admin-delete-room" type="button">Seçili odayı sil</button></div><label>Seçili odanın koltuk sayısı</label><input id="admin-seat-count" type="number" min="1" max="24" value="8"><label>Görüşme modu</label><select id="admin-mode"><option value="audio">Sesli</option><option value="video">Görüntülü (arayüz hazırlığı)</option></select><div class="admin-actions"><button id="admin-save-room" type="button">Oda ayarlarını kaydet</button></div><p id="admin-status" role="status"></p></div><header><div class="room"><b>Hırçın Lazlar Sesli Oda</b><span id="state">Supabase bağlantısı bekleniyor</span></div><div class="count">👥 <span id="cnt">0</span></div><button id="leave" title="Ayrıl">✕</button></header>
+<button id="admin-open" type="button">⚙ Yönetici</button><div id="admin-panel"><h2>Yönetici Paneli</h2><p>Yönetici şifresi Supabase Edge Function secret olarak saklanır; HTML içine yazılmaz.</p><input id="admin-password" type="password" placeholder="Yönetici şifresi"><div class="admin-actions"><button id="admin-login" type="button">Yönetici doğrula</button><button id="admin-close" class="secondary" type="button">Kapat</button></div><hr><label>Oda adı</label><input id="admin-room-name" placeholder="Yeni oda adı"><div class="admin-actions"><button id="admin-add-room" type="button">Oda ekle</button><button id="admin-delete-room" type="button">Seçili odayı sil</button></div><label>Seçili odanın koltuk sayısı</label><input id="admin-seat-count" type="number" min="2" step="1" value="8" placeholder="En az 2, üst sınır yok"><label>Görüşme modu</label><select id="admin-mode"><option value="audio">Sesli</option><option value="video">Görüntülü (arayüz hazırlığı)</option></select><div class="admin-actions"><button id="admin-save-room" type="button">Oda ayarlarını kaydet</button></div><p id="admin-status" role="status"></p></div><header><div class="room"><b>Hırçın Lazlar Sesli Oda</b><span id="state">Supabase bağlantısı bekleniyor</span></div><div class="count">👥 <span id="cnt">0</span></div><button id="leave" title="Ayrıl">✕</button></header>
 <select id="room-picker" aria-label="Oda seç"></select><div id="seats"></div><div id="notice">Boş koltuğa katılmak için + işaretine bas</div><div id="chat"></div>
 <form id="bar"><button id="mic" type="button" title="Mikrofon" disabled>🎙️</button><input id="chat-input" placeholder="Mesaj yaz..." maxlength="500" autocomplete="off" disabled><button id="send" type="submit" disabled>Gönder</button></form></div>
 <script>
 // Supabase Dashboard > Project Settings > API bölümündeki Project URL ve Publishable key değerlerini girin.
 const SUPABASE_URL = 'https://tjzgezvkluapcnqpfuzu.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_m7Fm3n5XO6iUtsCwJu_npQ_izaeQQPc';
-const ROOM='HircinLazlarSesliOda2026', SEATS=8;
+const ROOM='HircinLazlarSesliOda2026';
+let SEATS=8;
 const $=id=>document.getElementById(id);
 let sb=null,channel=null,myId=null,myName='',micOn=false,localStream=null,seatNo=null,joining=false,isSpeaking=false,audioContext=null,micAnalyser=null,meterFrame=null,meterSource=null,meterTrack=null;
 const people=new Map(), peers=new Map(), audioEls=new Map(), pendingIce=new Map();
@@ -237,15 +238,16 @@ async function loadRooms(){
   if(selectedRoomId) sel.value=selectedRoomId;
   sel.style.display=roomRows.length?'block':'none';
   const chosen=roomRows.find(r=>r.id===selectedRoomId);
-  if(chosen){$('admin-seat-count').value=chosen.seat_count;$('admin-mode').value=chosen.mode}
+  if(chosen){SEATS=Math.max(2,Number(chosen.seat_count)||8);$('admin-seat-count').value=SEATS;$('admin-mode').value=chosen.mode;render()}
 }
 $('admin-open').onclick=()=>$('admin-panel').style.display='block';
 $('admin-close').onclick=()=>$('admin-panel').style.display='none';
 $('admin-login').onclick=async()=>{try{await adminCall('verify');adminVerified=true;$('admin-status').textContent='Yönetici doğrulandı.';await loadRooms()}catch(e){adminVerified=false;$('admin-status').textContent=e.message}};
 $('admin-add-room').onclick=async()=>{if(!adminVerified)return $('admin-status').textContent='Önce yönetici doğrulaması yap.';try{await adminCall('create_room',{name:$('admin-room-name').value.trim(),seat_count:8,mode:'audio'});$('admin-status').textContent='Oda oluşturuldu.';await loadRooms()}catch(e){$('admin-status').textContent=e.message}};
 $('admin-delete-room').onclick=async()=>{if(!adminVerified||!selectedRoomId)return $('admin-status').textContent='Önce yönetici doğrulaması yap ve oda seç.';try{await adminCall('delete_room',{room_id:selectedRoomId});selectedRoomId=null;$('admin-status').textContent='Oda silindi.';await loadRooms()}catch(e){$('admin-status').textContent=e.message}};
-$('admin-save-room').onclick=async()=>{if(!adminVerified||!selectedRoomId)return $('admin-status').textContent='Önce yönetici doğrulaması yap ve oda seç.';try{await adminCall('update_room',{room_id:selectedRoomId,seat_count:Number($('admin-seat-count').value),mode:$('admin-mode').value});$('admin-status').textContent='Oda ayarları kaydedildi.';await loadRooms()}catch(e){$('admin-status').textContent=e.message}};
-$('room-picker').onchange=()=>{selectedRoomId=$('room-picker').value;const r=roomRows.find(x=>x.id===selectedRoomId);if(r){$('admin-seat-count').value=r.seat_count;$('admin-mode').value=r.mode}};
+$('admin-save-room').onclick=async()=>{if(!adminVerified||!selectedRoomId)return $('admin-status').textContent='Önce yönetici doğrulaması yap ve oda seç.';const seatCount=Number($('admin-seat-count').value);if(!Number.isSafeInteger(seatCount)||seatCount<2)return $('admin-status').textContent='Koltuk sayısı en az 2 olmalı.';try{await adminCall('update_room',{room_id:selectedRoomId,seat_count:seatCount,mode:$('admin-mode').value});SEATS=seatCount;$('admin-status').textContent='Oda ayarları kaydedildi.';await loadRooms();render()}catch(e){$('admin-status').textContent=e.message}};
+$('admin-seat-count').addEventListener('change',()=>{const n=Number($('admin-seat-count').value);if(!Number.isSafeInteger(n)||n<2)$('admin-seat-count').value=2});
+$('room-picker').onchange=()=>{selectedRoomId=$('room-picker').value;const r=roomRows.find(x=>x.id===selectedRoomId);if(r){SEATS=Math.max(2,Number(r.seat_count)||8);$('admin-seat-count').value=SEATS;$('admin-mode').value=r.mode;render()}};
 
 window.addEventListener('beforeunload',()=>{if(channel)sb?.removeChannel(channel)});render();
 </script></body></html>
