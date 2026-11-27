@@ -26,14 +26,18 @@ const SUPABASE_URL = 'https://tjzgezvkluapcnqpfuzu.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_m7Fm3n5XO6iUtsCwJu_npQ_izaeQQPc';
 const ROOM='HircinLazlarSesliOda2026', SEATS=8;
 const $=id=>document.getElementById(id);
-let sb=null,channel=null,myId=null,myName='',micOn=false,localStream=null,seatNo=null,joining=false,isSpeaking=false,audioContext=null,micAnalyser=null,meterFrame=null;
+let sb=null,channel=null,myId=null,myName='',micOn=false,localStream=null,seatNo=null,joining=false,isSpeaking=false,audioContext=null,micAnalyser=null,meterFrame=null,meterSource=null,meterTrack=null;
 const people=new Map(), peers=new Map(), audioEls=new Map(), pendingIce=new Map();
 // STUN helps discover public network paths. Some networks also require a TURN relay.
 const rtcConfig={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]};
 function say(name,text,cls=''){const m=document.createElement('div');m.className='msg '+cls;if(name){const b=document.createElement('b');b.textContent=name+':';m.appendChild(b)}m.appendChild(document.createTextNode(text));$('chat').appendChild(m);$('chat').scrollTop=$('chat').scrollHeight}
 function color(n){let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))%360;return `hsl(${h},55%,38%)`}
 function render(){const box=$('seats');box.innerHTML='';for(let i=1;i<=SEATS;i++){const p=[...people.values()].find(x=>x.seat===i),d=document.createElement('div');d.className='seat '+(p?'full':'empty');const av=document.createElement('button');av.className='av';av.type='button';const nm=document.createElement('div');nm.className='nm';if(p){av.style.background=color(p.name);av.textContent=p.name.charAt(0).toUpperCase();nm.textContent=p.name;if(p.id===myId){if(isSpeaking)av.classList.add('speaking');const m=document.createElement('span');m.className='mic';m.textContent=micOn?'🎙️':'🔇';av.appendChild(m)}av.disabled=true}else{av.textContent='+';nm.textContent=i;av.title=i+'. koltuğa katıl';av.onclick=()=>claimSeat(i)}d.append(av,nm);box.appendChild(d)}$('cnt').textContent=people.size;seatNo=people.get(myId)?.seat||null;$('mic').disabled=!myId;$('chat-input').disabled=!myId;$('send').disabled=!myId}
-async function broadcast(event,payload){if(channel)await channel.send({type:'broadcast',event,payload})}
+async function broadcast(event,payload){
+  if(!channel)return;
+  const result=await channel.send({type:'broadcast',event,payload});
+  if(result!=='ok')console.warn('Realtime broadcast status:',event,result);
+}
 function upsertPerson(p){if(!p||!p.id)return;people.set(p.id,{id:p.id,name:String(p.name||'Misafir'),seat:p.seat||null});render()}
 function closePeer(id){
   const pc=peers.get(id);
@@ -48,7 +52,7 @@ function makePeer(id){
   peers.set(id,pc);
   const tr=pc.addTransceiver('audio',{direction:'sendrecv'});
   pc._audioSender=tr.sender;
-  if(localStream){
+  if(localStream && micOn){
     const track=localStream.getAudioTracks()[0];
     if(track)tr.sender.replaceTrack(track).catch(console.warn);
   }
@@ -125,7 +129,10 @@ async function claimSeat(n){if(!channel)return;if(seatNo){say('','Zaten bir kolt
 
 function stopVoiceMeter(){
   if(meterFrame!==null)cancelAnimationFrame(meterFrame);
-  meterFrame=null;micAnalyser=null;
+  meterFrame=null;
+  if(meterSource){try{meterSource.disconnect()}catch{}meterSource=null}
+  if(meterTrack){try{meterTrack.stop()}catch{}meterTrack=null}
+  micAnalyser=null;
   isSpeaking=false;
   $('mic').classList.remove('speaking');
   render();
@@ -140,8 +147,12 @@ function startVoiceMeter(){
     micAnalyser=audioContext.createAnalyser();
     micAnalyser.fftSize=512;
     micAnalyser.smoothingTimeConstant=0.72;
-    const source=audioContext.createMediaStreamSource(localStream);
-    source.connect(micAnalyser);
+    const originalTrack=localStream.getAudioTracks()[0];
+    // Analyze a clone so the visual meter never touches the WebRTC sending track.
+    meterTrack=originalTrack.clone();
+    const meterStream=new MediaStream([meterTrack]);
+    meterSource=audioContext.createMediaStreamSource(meterStream);
+    meterSource.connect(micAnalyser);
     const samples=new Uint8Array(micAnalyser.fftSize);
     let lastState=false;
     const detect=()=>{
