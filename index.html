@@ -34,7 +34,7 @@
 @media(max-width:360px){#app.video-mode #seats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head><body><div id="app">
 <div id="login"><h1>😎 HIRÇIN LAZLAR</h1><p>🎙️ Sesli Oda • Üyelik yok, şifre yok</p><input id="username" placeholder="Takma adını yaz" maxlength="20" autocomplete="off"><button id="join">ODAYA KATIL</button><div id="err"></div></div>
-<button id="admin-open" type="button">⚙ Yönetici</button><div id="admin-panel"><h2>Yönetici Paneli</h2><p>Yönetici şifresi Supabase Edge Function secret olarak saklanır; HTML içine yazılmaz.</p><input id="admin-password" type="password" placeholder="Yönetici şifresi"><div class="admin-actions"><button id="admin-login" type="button">Yönetici doğrula</button><button id="admin-close" class="secondary" type="button">Kapat</button></div><hr><label>Oda adı</label><input id="admin-room-name" placeholder="Yeni oda adı"><div class="admin-actions"><button id="admin-add-room" type="button">Oda ekle</button><button id="admin-delete-room" type="button">Seçili odayı sil</button></div><label>Seçili odanın koltuk sayısı</label><input id="admin-seat-count" type="number" min="2" step="1" value="8" placeholder="En az 2, üst sınır yok"><label>Görüşme modu</label><select id="admin-mode"><option value="audio">Sesli</option><option value="video">Görüntülü (arayüz hazırlığı)</option></select><div class="admin-actions"><button id="admin-save-room" type="button">Oda ayarlarını kaydet</button></div><p id="admin-status" role="status"></p></div><header><div class="room"><b>Hırçın Lazlar Sesli Oda</b><span id="state">Supabase bağlantısı bekleniyor</span></div><div class="count">👥 <span id="cnt">0</span></div><button id="leave" title="Ayrıl">✕</button></header>
+<button id="admin-open" type="button">⚙ Yönetici</button><div id="admin-panel"><h2>Yönetici Paneli</h2><p>Yönetici şifresi Supabase Edge Function secret olarak saklanır; HTML içine yazılmaz.</p><input id="admin-password" type="password" placeholder="Yönetici şifresi"><div class="admin-actions"><button id="admin-login" type="button">Yönetici doğrula</button><button id="admin-close" class="secondary" type="button">Kapat</button></div><hr><label>Oda adı</label><input id="admin-room-name" placeholder="Yeni oda adı"><div class="admin-actions"><button id="admin-add-room" type="button">Oda ekle</button><button id="admin-delete-room" type="button">Seçili odayı sil</button></div><label>Seçili odanın koltuk sayısı</label><input id="admin-seat-count" type="number" min="2" step="1" value="8" placeholder="En az 2, üst sınır yok"><label>Görüşme modu</label><select id="admin-mode"><option value="audio">Sesli</option><option value="video">Görüntülü</option></select><div class="admin-actions"><button id="admin-save-room" type="button">Oda ayarlarını kaydet</button></div><p id="admin-status" role="status"></p></div><header><div class="room"><b>Hırçın Lazlar Sesli Oda</b><span id="state">Supabase bağlantısı bekleniyor</span></div><div class="count">👥 <span id="cnt">0</span></div><button id="leave" title="Ayrıl">✕</button></header>
 <select id="room-picker" aria-label="Oda seç"></select><div id="seats"></div><div id="notice">Boş koltuğa katılmak için + işaretine bas</div><div id="chat"></div>
 <form id="bar"><button id="mic" type="button" title="Mikrofon" disabled>🎙️</button><button id="camera" type="button" title="Kamera" disabled>📷</button><button id="share-audio" type="button" title="Bilgisayar sesini paylaş" disabled>🎵 Ses paylaş</button><input id="chat-input" placeholder="Mesaj yaz..." maxlength="500" autocomplete="off" disabled><button id="send" type="submit" disabled>Gönder</button></form></div>
 <script>
@@ -88,18 +88,38 @@ function closePeer(id){
   pendingIce.delete(id);
   const a=audioEls.get(id);
   if(a){a.pause();a.srcObject=null;a.remove();audioEls.delete(id)}
+  const v=videoEls.get(id);
+  if(v){v.pause();v.srcObject=null;videoEls.delete(id)}
 }
 function makePeer(id){
   if(peers.has(id))return peers.get(id);
   const pc=new RTCPeerConnection(rtcConfig);
   peers.set(id,pc);
-  const tr=pc.addTransceiver('audio',{direction:'sendrecv'});
-  pc._audioSender=tr.sender;
-  if(outboundAudioTrack)tr.sender.replaceTrack(outboundAudioTrack).catch(console.warn);
+  const audioTransceiver=pc.addTransceiver('audio',{direction:'sendrecv'});
+  pc._audioSender=audioTransceiver.sender;
+  if(outboundAudioTrack)audioTransceiver.sender.replaceTrack(outboundAudioTrack).catch(console.warn);
+  const videoTransceiver=pc.addTransceiver('video',{direction:'sendrecv'});
+  pc._videoSender=videoTransceiver.sender;
+  const localVideoTrack=cameraStream?.getVideoTracks().find(t=>t.readyState==='live');
+  if(localVideoTrack)videoTransceiver.sender.replaceTrack(localVideoTrack).catch(console.warn);
   pc.onicecandidate=e=>{
     if(e.candidate)broadcast('signal',{to:id,from:myId,kind:'ice',candidate:e.candidate});
   };
   pc.ontrack=e=>{
+    if(e.track.kind==='video'){
+      let v=videoEls.get(id);
+      if(!v){
+        v=document.createElement('video');
+        v.autoplay=true;v.playsInline=true;v.muted=true;v.className='seat-video';
+        videoEls.set(id,v);
+      }
+      const stream=(e.streams&&e.streams[0])?e.streams[0]:new MediaStream([e.track]);
+      v.srcObject=stream;
+      v.play().catch(()=>{});
+      render();
+      e.track.onended=()=>{videoEls.delete(id);render()};
+      return;
+    }
     let a=audioEls.get(id);
     if(!a){
       a=document.createElement('audio');
@@ -107,7 +127,6 @@ function makePeer(id){
       a.style.display='none';
       document.body.appendChild(a);audioEls.set(id,a);
     }
-    // addTransceiver() can produce an empty e.streams array; build a stream from the track.
     a.srcObject=(e.streams&&e.streams[0])?e.streams[0]:new MediaStream([e.track]);
     a.play().catch(err=>{
       console.warn('Remote audio playback blocked:',err);
@@ -115,8 +134,8 @@ function makePeer(id){
     });
   };
   pc.onconnectionstatechange=()=>{
-    if(pc.connectionState==='failed')say('','Ses bağlantısı başarısız. TURN sunucusu gerekebilir.','sys');
-    else if(pc.connectionState==='connected')say('','Ses bağlantısı kuruldu.','sys');
+    if(pc.connectionState==='failed')say('','Ses/görüntü bağlantısı başarısız. TURN sunucusu gerekebilir.','sys');
+    else if(pc.connectionState==='connected')say('','Ses ve görüntü bağlantısı kuruldu.','sys');
   };
   return pc;
 }
@@ -199,7 +218,9 @@ async function toggleComputerAudio(){
 }
 
 async function connect(name){if(joining)return;joining=true;$('join').disabled=true;$('err').textContent='Supabase bağlantısı kuruluyor...';try{if(!window.supabase){throw new Error('Supabase kütüphanesi yüklenemedi.')}if(SUPABASE_URL.includes('BURAYA')||SUPABASE_KEY.includes('BURAYA'))throw new Error('Önce Supabase Project URL ve Publishable key bilgilerini HTML dosyasına eklemelisin.');sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+await loadRooms();
 const chosenRoom=roomRows.find(r=>r.id===selectedRoomId);activeMode=chosenRoom?.mode||'audio';
+render();
 myId=crypto.randomUUID();myName=name;channel=sb.channel('public-room-'+ROOM,{config:{broadcast:{self:false},presence:{key:myId}}});
 channel.on('presence',{event:'sync'},()=>{const state=channel.presenceState();const next=new Map();for(const [key,arr] of Object.entries(state)){const v=arr?.[0];if(v?.id)next.set(v.id,{id:v.id,name:v.name||'Misafir',seat:v.seat||null,micOn:!!v.micOn,speaking:false})}for(const id of people.keys())if(!next.has(id)&&id!==myId){closePeer(id)}const previous=new Set(people.keys());people.clear();for(const [id,p] of next)people.set(id,p);render();for(const p of people.values()){if(p.id!==myId&&!previous.has(p.id)){say('',p.name+' odaya katıldı','sys');if(myId<p.id)startOffer(p.id).catch(console.error)}}});
 channel.on('broadcast',{event:'signal'},({payload})=>handleSignal(payload));channel.on('broadcast',{event:'chat'},({payload})=>{if(payload?.text)say(payload.name||'Misafir',payload.text,payload.id===myId?'me':'')});channel.on('broadcast',{event:'seat'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).seat=payload.seat||null;render()}});channel.on('broadcast',{event:'speaking'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).speaking=!!payload.speaking;render()}});channel.on('broadcast',{event:'mic'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).micOn=!!payload.micOn;render()}});
@@ -218,7 +239,7 @@ if(activeMode==='video'){
   people.set(myId,{id:myId,name:myName,seat:null,micOn:true,speaking:false});
   const localV=document.createElement('video');localV.autoplay=true;localV.playsInline=true;localV.muted=true;localV.srcObject=cameraStream;videoEls.set(myId,localV);
   micOn=true;
- }catch(camErr){console.warn('Kamera izni alınamadı:',camErr);say('','Kamera izni verilmedi. Odaya kamerasız katıldın.','sys')}
+  }catch(camErr){console.warn('Kamera izni alınamadı:',camErr);const reason=camErr.name==='NotAllowedError'?'Kamera izni engellendi. Adres çubuğundaki kilit simgesinden Kamera iznini Aç.':camErr.name==='NotFoundError'?'Bilgisayarda kamera bulunamadı.':camErr.name==='NotReadableError'?'Kamera başka bir uygulama tarafından kullanılıyor.':(camErr.message||'Kamera açılamadı.');say('',reason,'sys')}
 }
 await channel.track({id:myId,name:myName,seat:null,micOn,online_at:new Date().toISOString()});$('login').style.display='none';$('state').textContent='🟢 Odaya bağlandın';try{await loadRooms()}catch(roomErr){console.warn('Oda listesi alınamadı',roomErr)}$('err').textContent='';render();say('','Odaya hoş geldin '+myName+'!','sys');
 }catch(e){console.error(e);$('err').textContent=e.message||'Bağlantı kurulamadı.';$('join').disabled=false;if(channel){try{await sb.removeChannel(channel)}catch{}}channel=null;myId=null}finally{joining=false}}
@@ -316,6 +337,7 @@ async function toggleCamera(){
    for(const pc of peers.values())if(pc._videoSender)await pc._videoSender.replaceTrack(null);
    $('camera').classList.remove('on');$('camera').textContent='📷';
   }else{
+   if(!navigator.mediaDevices?.getUserMedia)throw new Error('Kamera için HTTPS bağlantısı ve desteklenen tarayıcı gerekli.');
    cameraStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
    const track=cameraStream.getVideoTracks()[0];
    let localV=videoEls.get(myId);
