@@ -12,8 +12,7 @@
 .admin-actions button{padding:10px;border-radius:9px;background:#f5b84a;color:#241300}
 #admin-panel .secondary{background:#ffffff22;color:#fff}
 #room-picker{margin:8px 12px;width:calc(100% - 24px);display:none}
-</style>
-</head><body><div id="app">
+</style></head><body><div id="app">
 <div id="login"><h1>😎 HIRÇIN LAZLAR</h1><p>🎙️ Sesli Oda • Üyelik yok, şifre yok</p><input id="username" placeholder="Takma adını yaz" maxlength="20" autocomplete="off"><button id="join">ODAYA KATIL</button><div id="err"></div></div>
 <button id="admin-open" type="button">⚙ Yönetici</button><div id="admin-panel"><h2>Yönetici Paneli</h2><p>Yönetici şifresi Supabase Edge Function secret olarak saklanır; HTML içine yazılmaz.</p><input id="admin-password" type="password" placeholder="Yönetici şifresi"><div class="admin-actions"><button id="admin-login" type="button">Yönetici doğrula</button><button id="admin-close" class="secondary" type="button">Kapat</button></div><hr><label>Oda adı</label><input id="admin-room-name" placeholder="Yeni oda adı"><div class="admin-actions"><button id="admin-add-room" type="button">Oda ekle</button><button id="admin-delete-room" type="button">Seçili odayı sil</button></div><label>Seçili odanın koltuk sayısı</label><input id="admin-seat-count" type="number" min="1" max="24" value="8"><label>Görüşme modu</label><select id="admin-mode"><option value="audio">Sesli</option><option value="video">Görüntülü (arayüz hazırlığı)</option></select><div class="admin-actions"><button id="admin-save-room" type="button">Oda ayarlarını kaydet</button></div><p id="admin-status" role="status"></p></div><header><div class="room"><b>Hırçın Lazlar Sesli Oda</b><span id="state">Supabase bağlantısı bekleniyor</span></div><div class="count">👥 <span id="cnt">0</span></div><button id="leave" title="Ayrıl">✕</button></header>
 <select id="room-picker" aria-label="Oda seç"></select><div id="seats"></div><div id="notice">Boş koltuğa katılmak için + işaretine bas</div><div id="chat"></div>
@@ -25,17 +24,94 @@ const SUPABASE_KEY = 'sb_publishable_m7Fm3n5XO6iUtsCwJu_npQ_izaeQQPc';
 const ROOM='HircinLazlarSesliOda2026', SEATS=8;
 const $=id=>document.getElementById(id);
 let sb=null,channel=null,myId=null,myName='',micOn=false,localStream=null,seatNo=null,joining=false;
-const people=new Map(), peers=new Map(), audioEls=new Map();
+const people=new Map(), peers=new Map(), audioEls=new Map(), pendingIce=new Map();
+// STUN helps discover public network paths. Some networks also require a TURN relay.
 const rtcConfig={iceServers:[{urls:'stun:stun.l.google.com:19302'},{urls:'stun:stun1.l.google.com:19302'}]};
 function say(name,text,cls=''){const m=document.createElement('div');m.className='msg '+cls;if(name){const b=document.createElement('b');b.textContent=name+':';m.appendChild(b)}m.appendChild(document.createTextNode(text));$('chat').appendChild(m);$('chat').scrollTop=$('chat').scrollHeight}
 function color(n){let h=0;for(const c of n)h=(h*31+c.charCodeAt(0))%360;return `hsl(${h},55%,38%)`}
 function render(){const box=$('seats');box.innerHTML='';for(let i=1;i<=SEATS;i++){const p=[...people.values()].find(x=>x.seat===i),d=document.createElement('div');d.className='seat '+(p?'full':'empty');const av=document.createElement('button');av.className='av';av.type='button';const nm=document.createElement('div');nm.className='nm';if(p){av.style.background=color(p.name);av.textContent=p.name.charAt(0).toUpperCase();nm.textContent=p.name;if(p.id===myId){const m=document.createElement('span');m.className='mic';m.textContent=micOn?'🎙️':'🔇';av.appendChild(m)}av.disabled=true}else{av.textContent='+';nm.textContent=i;av.title=i+'. koltuğa katıl';av.onclick=()=>claimSeat(i)}d.append(av,nm);box.appendChild(d)}$('cnt').textContent=people.size;seatNo=people.get(myId)?.seat||null;$('mic').disabled=!myId;$('chat-input').disabled=!myId;$('send').disabled=!myId}
 async function broadcast(event,payload){if(channel)await channel.send({type:'broadcast',event,payload})}
 function upsertPerson(p){if(!p||!p.id)return;people.set(p.id,{id:p.id,name:String(p.name||'Misafir'),seat:p.seat||null});render()}
-function closePeer(id){const pc=peers.get(id);if(pc){pc.onicecandidate=null;pc.ontrack=null;pc.close();peers.delete(id)}const a=audioEls.get(id);if(a){a.srcObject=null;a.remove();audioEls.delete(id)}}
-function makePeer(id){if(peers.has(id))return peers.get(id);const pc=new RTCPeerConnection(rtcConfig);peers.set(id,pc);const tr=pc.addTransceiver('audio',{direction:'sendrecv'});pc._audioSender=tr.sender;if(localStream){const track=localStream.getAudioTracks()[0];if(track)tr.sender.replaceTrack(track)}pc.onicecandidate=e=>{if(e.candidate)broadcast('signal',{to:id,from:myId,kind:'ice',candidate:e.candidate})};pc.ontrack=e=>{let a=audioEls.get(id);if(!a){a=document.createElement('audio');a.autoplay=true;a.playsInline=true;document.body.appendChild(a);audioEls.set(id,a)}a.srcObject=e.streams[0];a.play().catch(()=>say('','Ses için ekrana bir kez dokunup tekrar deneyin.','sys'))};pc.onconnectionstatechange=()=>{if(pc.connectionState==='failed')say('','Bir ses bağlantısı kurulamadı. Ağ/TURN ayarı gerekebilir.','sys')};return pc}
-async function startOffer(id){const pc=makePeer(id);const offer=await pc.createOffer();await pc.setLocalDescription(offer);await broadcast('signal',{to:id,from:myId,kind:'offer',description:pc.localDescription})}
-async function handleSignal(p){if(!p||p.to!==myId||!p.from)return;const pc=makePeer(p.from);try{if(p.kind==='offer'){await pc.setRemoteDescription(p.description);const answer=await pc.createAnswer();await pc.setLocalDescription(answer);await broadcast('signal',{to:p.from,from:myId,kind:'answer',description:pc.localDescription})}else if(p.kind==='answer'){if(!pc.currentRemoteDescription)await pc.setRemoteDescription(p.description)}else if(p.kind==='ice'&&p.candidate){await pc.addIceCandidate(p.candidate)}}catch(e){console.warn('WebRTC signal error',e)}}
+function closePeer(id){
+  const pc=peers.get(id);
+  if(pc){pc.onicecandidate=null;pc.ontrack=null;pc.close();peers.delete(id)}
+  pendingIce.delete(id);
+  const a=audioEls.get(id);
+  if(a){a.pause();a.srcObject=null;a.remove();audioEls.delete(id)}
+}
+function makePeer(id){
+  if(peers.has(id))return peers.get(id);
+  const pc=new RTCPeerConnection(rtcConfig);
+  peers.set(id,pc);
+  const tr=pc.addTransceiver('audio',{direction:'sendrecv'});
+  pc._audioSender=tr.sender;
+  if(localStream){
+    const track=localStream.getAudioTracks()[0];
+    if(track)tr.sender.replaceTrack(track).catch(console.warn);
+  }
+  pc.onicecandidate=e=>{
+    if(e.candidate)broadcast('signal',{to:id,from:myId,kind:'ice',candidate:e.candidate});
+  };
+  pc.ontrack=e=>{
+    let a=audioEls.get(id);
+    if(!a){
+      a=document.createElement('audio');
+      a.autoplay=true;a.playsInline=true;a.controls=false;a.volume=1;
+      a.style.display='none';
+      document.body.appendChild(a);audioEls.set(id,a);
+    }
+    // addTransceiver() can produce an empty e.streams array; build a stream from the track.
+    a.srcObject=(e.streams&&e.streams[0])?e.streams[0]:new MediaStream([e.track]);
+    a.play().catch(err=>{
+      console.warn('Remote audio playback blocked:',err);
+      say('','Karşı tarafın sesi için ekrana dokunup tekrar deneyin.','sys');
+    });
+  };
+  pc.onconnectionstatechange=()=>{
+    if(pc.connectionState==='failed')say('','Ses bağlantısı başarısız. TURN sunucusu gerekebilir.','sys');
+    else if(pc.connectionState==='connected')say('','Ses bağlantısı kuruldu.','sys');
+  };
+  return pc;
+}
+async function flushIce(id,pc){
+  const list=pendingIce.get(id)||[];
+  pendingIce.delete(id);
+  for(const candidate of list){
+    try{await pc.addIceCandidate(candidate)}catch(err){console.warn('ICE candidate error',err)}
+  }
+}
+async function startOffer(id){
+  const pc=makePeer(id);
+  if(pc.signalingState!=='stable')return;
+  const offer=await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await broadcast('signal',{to:id,from:myId,kind:'offer',description:pc.localDescription});
+}
+async function handleSignal(p){
+  if(!p||p.to!==myId||!p.from)return;
+  const pc=makePeer(p.from);
+  try{
+    if(p.kind==='offer'){
+      if(pc.signalingState!=='stable')return;
+      await pc.setRemoteDescription(p.description);
+      await flushIce(p.from,pc);
+      const answer=await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await broadcast('signal',{to:p.from,from:myId,kind:'answer',description:pc.localDescription});
+    }else if(p.kind==='answer'){
+      if(pc.signalingState==='have-local-offer'){
+        await pc.setRemoteDescription(p.description);
+        await flushIce(p.from,pc);
+      }
+    }else if(p.kind==='ice'&&p.candidate){
+      if(pc.remoteDescription)await pc.addIceCandidate(p.candidate);
+      else{
+        const list=pendingIce.get(p.from)||[];
+        list.push(p.candidate);pendingIce.set(p.from,list);
+      }
+    }
+  }catch(e){console.warn('WebRTC signal error',e);say('','Ses bağlantısında sinyal hatası oluştu.','sys')}
+}
 async function connect(name){if(joining)return;joining=true;$('join').disabled=true;$('err').textContent='Supabase bağlantısı kuruluyor...';try{if(!window.supabase){throw new Error('Supabase kütüphanesi yüklenemedi.')}if(SUPABASE_URL.includes('BURAYA')||SUPABASE_KEY.includes('BURAYA'))throw new Error('Önce Supabase Project URL ve Publishable key bilgilerini HTML dosyasına eklemelisin.');sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);myId=crypto.randomUUID();myName=name;channel=sb.channel('public-room-'+ROOM,{config:{broadcast:{self:false},presence:{key:myId}}});
 channel.on('presence',{event:'sync'},()=>{const state=channel.presenceState();const next=new Map();for(const [key,arr] of Object.entries(state)){const v=arr?.[0];if(v?.id)next.set(v.id,{id:v.id,name:v.name||'Misafir',seat:v.seat||null})}for(const id of people.keys())if(!next.has(id)&&id!==myId){closePeer(id)}const previous=new Set(people.keys());people.clear();for(const [id,p] of next)people.set(id,p);render();for(const p of people.values()){if(p.id!==myId&&!previous.has(p.id)){say('',p.name+' odaya katıldı','sys');if(myId<p.id)startOffer(p.id).catch(console.error)}}});
 channel.on('broadcast',{event:'signal'},({payload})=>handleSignal(payload));channel.on('broadcast',{event:'chat'},({payload})=>{if(payload?.text)say(payload.name||'Misafir',payload.text,payload.id===myId?'me':'')});channel.on('broadcast',{event:'seat'},({payload})=>{if(payload?.id&&people.has(payload.id)){people.get(payload.id).seat=payload.seat||null;render()}});
@@ -43,8 +119,32 @@ const status=await new Promise((resolve,reject)=>{const timer=setTimeout(()=>rej
 await channel.track({id:myId,name:myName,seat:null,online_at:new Date().toISOString()});$('login').style.display='none';$('state').textContent='🟢 Odaya bağlandın';try{await loadRooms()}catch(roomErr){console.warn('Oda listesi alınamadı',roomErr)}$('err').textContent='';render();say('','Odaya hoş geldin '+myName+'!','sys');
 }catch(e){console.error(e);$('err').textContent=e.message||'Bağlantı kurulamadı.';$('join').disabled=false;if(channel){try{await sb.removeChannel(channel)}catch{}}channel=null;myId=null}finally{joining=false}}
 async function claimSeat(n){if(!channel)return;if(seatNo){say('','Zaten bir koltuktasın.','sys');return}if([...people.values()].some(p=>p.seat===n)){say('','Bu koltuk dolu.','sys');return}const p=people.get(myId);if(!p)return;p.seat=n;await channel.track({id:myId,name:myName,seat:n,online_at:new Date().toISOString()});await broadcast('seat',{id:myId,seat:n});render()}
-async function toggleMic(){if(!seatNo){say('','Mikrofonu açmak için önce + ile koltuğa otur.','sys');return}try{if(!localStream)localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});micOn=!micOn;for(const pc of peers.values()){const sender=pc._audioSender;if(sender)await sender.replaceTrack(micOn?localStream.getAudioTracks()[0]:null)}localStream.getAudioTracks().forEach(t=>t.enabled=micOn);$('mic').classList.toggle('on',micOn);$('mic').textContent=micOn?'🎙️':'🔇';render()}catch(e){say('','Mikrofon izni alınamadı. Tarayıcı izinlerini kontrol et.','sys')}}
+async function toggleMic(){
+  if(!seatNo){say('','Mikrofonu açmak için önce + ile koltuğa otur.','sys');return}
+  try{
+    if(!navigator.mediaDevices?.getUserMedia)throw new Error('Mikrofon için HTTPS ve desteklenen bir tarayıcı gerekli.');
+    if(!localStream){
+      localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+    }
+    micOn=!micOn;
+    const track=localStream.getAudioTracks()[0];
+    if(!track)throw new Error('Mikrofon ses kanalı bulunamadı.');
+    track.enabled=micOn;
+    for(const pc of peers.values()){
+      const sender=pc._audioSender;
+      if(sender)await sender.replaceTrack(micOn?track:null);
+    }
+    $('mic').classList.toggle('on',micOn);
+    $('mic').textContent=micOn?'🎙️':'🔇';
+    render();
+    if(micOn)say('','Mikrofon açık.','sys');
+  }catch(e){
+    console.error('Microphone error:',e);
+    say('',e.name==='NotAllowedError'?'Mikrofon izni reddedildi. Tarayıcıdan mikrofon izni ver.':(e.message||'Mikrofon açılamadı.'),'sys');
+  }
+}
 async function leave(){if(localStream)localStream.getTracks().forEach(t=>t.stop());localStream=null;for(const id of [...peers.keys()])closePeer(id);if(channel&&sb){try{await channel.untrack();await sb.removeChannel(channel)}catch(e){console.warn(e)}}channel=null;myId=null;seatNo=null;micOn=false;people.clear();$('mic').disabled=true;$('mic').classList.remove('on');$('mic').textContent='🎙️';$('chat-input').disabled=true;$('send').disabled=true;$('login').style.display='flex';$('join').disabled=false;$('err').textContent='Odadan ayrıldın.';$('state').textContent='Bağlantı kesildi';$('chat').innerHTML='';render()}
+document.addEventListener('click',()=>{for(const a of audioEls.values())if(a.srcObject)a.play().catch(()=>{});});
 $('join').onclick=()=>{const n=$('username').value.trim();if(!n){$('err').textContent='Lütfen takma adını yaz.';return}connect(n)};$('mic').onclick=toggleMic;$('leave').onclick=leave;$('bar').onsubmit=async e=>{e.preventDefault();const t=$('chat-input').value.trim();if(t&&channel){await broadcast('chat',{id:myId,name:myName,text:t});say(myName,t,'me');$('chat-input').value=''}};
 // Admin controls: all privileged writes go through Supabase Edge Function.
 // Never put the admin password or service_role key in this HTML.
