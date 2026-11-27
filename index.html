@@ -42,7 +42,9 @@ header{display:flex;align-items:center;gap:10px;padding:12px}
 #mic{width:46px;height:46px;border-radius:50%;background:#ffffff1f;color:#fff;font-size:20px}
 #mic.on{background:#20d879;color:#05140b}
 #send{height:46px;padding:0 16px;border-radius:24px;background:#f5b84a;color:#2a1200}
-#audio{position:fixed;right:0;bottom:0;width:2px;height:2px;overflow:hidden;opacity:.01;pointer-events:none}
+#audio{position:fixed;left:-9999px;top:0;width:360px;height:300px}
+#audio.show{left:50%;top:50%;transform:translate(-50%,-50%);z-index:50;border:2px solid #f5b84a;border-radius:12px;overflow:hidden;background:#000;max-width:94vw}
+#hint{display:none;position:fixed;z-index:51;left:50%;top:calc(50% - 200px);transform:translateX(-50%);width:92%;max-width:440px;background:#f5b84a;color:#2a1200;padding:10px 14px;border-radius:12px;font-size:14px;text-align:center}
 </style>
 </head>
 <body>
@@ -71,6 +73,7 @@ header{display:flex;align-items:center;gap:10px;padding:12px}
  <button id="send" type="submit" disabled>Gönder</button>
 </form>
 
+<div id="hint">⚠️ Bağlantı kurulamadı. Aşağıdaki pencerede giriş, moderatör ya da mikrofon izni isteği varsa onayla.</div>
 <div id="audio"></div>
 </div>
 
@@ -129,7 +132,8 @@ function enable(on){$("chat-input").disabled=!on;$("send").disabled=!on}
 function reset(msg){
  if(api){try{api.dispose()}catch(e){}}
  api=null;myId=null;people.length=0;micOn=false;speaker=null;
- $("mic").classList.remove("on");$("audio").innerHTML="";$("chat").innerHTML="";
+ clearTimeout(window.stuck);$("hint").style.display="none";
+ $("mic").classList.remove("on");$("audio").classList.remove("show");$("audio").innerHTML="";$("chat").innerHTML="";
  enable(false);render();
  $("login").style.display="flex";$("join").disabled=false;$("err").textContent=msg||"";
 }
@@ -140,6 +144,13 @@ function start(name){
  $("state").textContent="Bağlanılıyor...";
  say("","Odaya hoş geldin "+name+"!","sys");
  render();
+ clearTimeout(window.stuck);
+ window.stuck=setTimeout(()=>{
+  if(!myId&&api){
+   $("audio").classList.add("show");$("hint").style.display="block";
+   $("state").textContent="⚠️ Bağlanamadı";
+  }
+ },8000);
  try{
   api=new JitsiMeetExternalAPI("meet.jit.si",{
    roomName:ROOM,parentNode:$("audio"),width:"100%",height:"100%",
@@ -152,6 +163,8 @@ function start(name){
   });
   api.addEventListener("videoConferenceJoined",e=>{
    myId=e.id;
+   clearTimeout(window.stuck);
+   $("audio").classList.remove("show");$("hint").style.display="none";
    if(!people.some(p=>p.id===myId))people.unshift({id:myId,name:myName});
    $("state").textContent="🟢 Bağlandın";
    enable(true);render();
